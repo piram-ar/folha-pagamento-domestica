@@ -29,7 +29,7 @@ export default function Folha() {
 
   return (
     <>
-      <h2>Folha de pagamento</h2>
+      <h1 className="titulo-tela">Folha de pagamento</h1>
       {semContratante && (
         <div className="alerta aviso">
           Os dados do empregador/contratante e do local do serviço ainda não foram cadastrados e não sairão no recibo.{' '}
