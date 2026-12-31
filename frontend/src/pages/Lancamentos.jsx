@@ -169,7 +169,7 @@ export default function Lancamentos() {
               </p>
             )}
             {tipo === 'falta' && (
-              <p className="dica">Registre faltas aqui e mantenha 30 dias trabalhados na folha, para não descontar em dobro.</p>
+              <p className="dica">Registre faltas aqui e mantenha o mês completo ({diasDoMes(mes)} dias) na folha, para não descontar em dobro.</p>
             )}
             {bloqueado && (
               <p className="alerta aviso">

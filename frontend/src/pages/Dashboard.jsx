@@ -101,22 +101,27 @@ function PagamentosDoAno({ resumo, ano, onAno }) {
   );
 }
 
+/** Férias com o prazo legal expirado (pagamento em dobro): mais grave que as que ainda estão por vencer. */
+const vencidas = (alerta) => alerta.texto.startsWith('Férias vencidas');
+
 /** Os números que respondem "como estamos?" antes de qualquer lista. */
-function Indicadores({ folhas, resumo, ano }) {
+function Indicadores({ folhas, resumo, ano, faltam }) {
   const aPagar = folhas.filter((f) => !f.pago_em).reduce((s, f) => s + Number(f.salario_liquido), 0);
+  // Folha não calculada não entra na soma: sem o aviso, o valor pareceria o total do mês
+  const notaAPagar = faltam ? `parcial: falta calcular ${faltam} ${faltam === 1 ? 'folha' : 'folhas'}` : 'folhas ainda não pagas';
   const itens = [
-    ['A pagar no mês', brl(aPagar), folhas.length ? 'folhas ainda não pagas' : 'nenhuma folha calculada'],
+    ['A pagar no mês', brl(aPagar), notaAPagar, faltam > 0],
     ['Em aberto', resumo ? brl(resumo.totais.em_aberto) : null, `todos os pagamentos de ${ano}`],
     ['Reserva a manter', resumo ? brl(resumo.totais.reservas) : null, 'férias, 13º e encargos'],
     [`Custo em ${ano}`, resumo ? brl(resumo.totais.total) : null, 'salários, benefícios e encargos'],
   ];
   return (
     <dl className="indicadores">
-      {itens.map(([rotulo, valor, nota]) => (
+      {itens.map(([rotulo, valor, nota, atencao]) => (
         <div key={rotulo}>
           <dt>{rotulo}</dt>
           <dd>{valor ?? <span className="traco" aria-label="Carregando" />}</dd>
-          <dd className="nota">{nota}</dd>
+          <dd className={`nota ${atencao ? 'atencao' : ''}`}>{nota}</dd>
         </div>
       ))}
     </dl>
@@ -199,13 +204,15 @@ export default function Dashboard() {
       </header>
 
       <PrimeirosPassos contratante={contratante} trabalhadores={trabalhadores} />
-      {trabalhadores.length > 0 && <Indicadores folhas={folhas} resumo={resumo} ano={ano} />}
+      {trabalhadores.length > 0 && (
+        <Indicadores folhas={folhas} resumo={resumo} ano={ano} faltam={trabalhadores.filter((t) => !porTrabalhador[t.id]).length} />
+      )}
 
       {alertas.length > 0 && (
         <section className="secao">
-          <h3>Férias a conceder</h3>
+          <h3>{alertas.some(vencidas) ? 'Férias vencidas' : 'Férias a conceder'}</h3>
           <ul className="lista-alertas">
-            {alertas.map((a) => <li key={a.nome + a.texto}><strong>{a.nome}</strong>: {a.texto}</li>)}
+            {alertas.map((a) => <li key={a.nome + a.texto} className={vencidas(a) ? 'vencida' : ''}><strong>{a.nome}</strong>: {a.texto}</li>)}
           </ul>
           <Link to="/ferias">Ver saldos e registrar férias</Link>
         </section>

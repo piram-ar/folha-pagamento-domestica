@@ -132,14 +132,17 @@ export default function FolhaDoMes({ mes, onMes }) {
                   <td className="principal"><span><strong>{t.nome}</strong><br /><small>{ROTULOS.tipo_contrato[t.tipo_contrato]}</small></span></td>
                   <td data-label="Dias trabalhados">
                     <span className="dias-folha">
-                      <input className="input-dias" type="number" min="0" max={diasNoMes} disabled={fechada} aria-label={`Dias trabalhados de ${t.nome}`}
-                        value={dias[t.id] ?? diasPadrao(t)} onChange={(e) => setDias({ ...dias, [t.id]: e.target.value })} />
+                      {/* Fechada não se edita: vira texto, para não parecer um campo livre */}
+                      {fechada ? <strong>{f.dias_trabalhados}</strong> : (
+                        <input className="input-dias" type="number" min="0" max={diasNoMes} aria-label={`Dias trabalhados de ${t.nome}`}
+                          value={dias[t.id] ?? diasPadrao(t)} onChange={(e) => setDias({ ...dias, [t.id]: e.target.value })} />
+                      )}
                       <small>de {diasNoMes}</small>
                     </span>
                   </td>
                   <td data-label="Dias úteis (VT)">
-                    {sugestao[t.id]?.tem_vt_diario ? (
-                      <input className="input-dias" type="number" min="0" max="31" disabled={fechada} aria-label={`Dias úteis do vale-transporte de ${t.nome}`}
+                    {fechada ? (f.dias_uteis ?? '—') : sugestao[t.id]?.tem_vt_diario ? (
+                      <input className="input-dias" type="number" min="0" max="31" aria-label={`Dias úteis do vale-transporte de ${t.nome}`}
                         title={`Sugerido: ${sugestao[t.id].dias_uteis}`}
                         value={uteis[t.id] ?? ''} onChange={(e) => setUteis({ ...uteis, [t.id]: e.target.value })} />
                     ) : '—'}

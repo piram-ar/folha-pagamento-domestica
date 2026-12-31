@@ -49,20 +49,23 @@ export default function DetalheFolha({ folhaId, onClose, onAlterado }) {
     <>
       <Modal titulo={`${nome}, ${mesExtenso(folha.mes_ano).toLowerCase()}`} onClose={onClose} largo fecharFora>
         <div className="tabela-container">
-          <table>
+          <table className="tabela-pilha holerite">
             <thead><tr><th>Código</th><th>Descrição</th><th>Referência</th><th className="num">Proventos</th><th className="num">Descontos</th></tr></thead>
             <tbody>
               {d.itens.map((it, i) => (
                 <tr key={i}>
-                  <td>{it.codigo}</td><td>{it.descricao}</td><td>{it.referencia}</td>
-                  <td className="num">{it.tipo === 'provento' ? brl(it.valor) : ''}</td>
-                  <td className="num">{it.tipo === 'desconto' ? brl(it.valor) : ''}</td>
+                  <td className="codigo">{it.codigo}</td><td className="principal">{it.descricao}</td>
+                  <td className={it.referencia ? '' : 'sem-valor'} data-label="Referência">{it.referencia}</td>
+                  <td className={`num ${it.tipo === 'provento' ? '' : 'sem-valor'}`} data-label="Provento">{it.tipo === 'provento' ? brl(it.valor) : ''}</td>
+                  <td className={`num ${it.tipo === 'desconto' ? '' : 'sem-valor'}`} data-label="Desconto">{it.tipo === 'desconto' ? brl(it.valor) : ''}</td>
                 </tr>
               ))}
             </tbody>
             <tfoot>
               <tr><td colSpan={3}>Totais</td><td className="num">{brl(folha.total_proventos)}</td><td className="num">{brl(folha.total_descontos)}</td></tr>
-              <tr className="destaque"><td colSpan={3}>Líquido a pagar</td><td colSpan={2} className="num">{brl(folha.salario_liquido)}</td></tr>
+              <tr className="destaque"><td colSpan={3}>Líquido a pagar</td><td colSpan={2} className="num">{brl(folha.salario_liquido)}</td>
+                <td className="total-movel">Líquido a pagar <span>{brl(folha.salario_liquido)}</span></td>
+              </tr>
             </tfoot>
           </table>
         </div>
