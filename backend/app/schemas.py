@@ -620,6 +620,34 @@ class ConfigNotificacoesIn(BaseModel):
         return self
 
 
+class ConversaTelegram(BaseModel):
+    id: int
+    nome: str = Field(min_length=1, max_length=120)
+
+
+class TelegramTokenIn(BaseModel):
+    token: Optional[str] = Field(default=None, max_length=120)  # vazio = usar o já salvo
+
+    @field_validator("token")
+    @classmethod
+    def _token(cls, v: Optional[str]) -> Optional[str]:
+        v = (v or "").strip()
+        if v and not re.fullmatch(r"\d{5,20}:[A-Za-z0-9_-]{30,90}", v):
+            raise ValueError("Token do Telegram inválido: copie a linha inteira enviada pelo BotFather")
+        return v or None
+
+
+class TelegramIn(TelegramTokenIn):
+    ativo: bool = False
+    valores: bool = False
+    conversas: list[ConversaTelegram] = Field(default_factory=list, max_length=20)
+
+
+class TelegramConversasOut(BaseModel):
+    bot: str
+    conversas: list[ConversaTelegram]
+
+
 class ConfigNotificacoesOut(ORM):
     antecedencias: str
     email_ativo: bool
@@ -634,6 +662,12 @@ class ConfigNotificacoesOut(ORM):
     token_calendario: Optional[str]
     ultimo_envio_em: Optional[datetime]
     ultimo_erro: Optional[str]
+    telegram_ativo: bool
+    telegram_token_definido: bool
+    telegram_conversas: list[ConversaTelegram]
+    telegram_valores: bool
+    telegram_ultimo_envio_em: Optional[datetime]
+    telegram_ultimo_erro: Optional[str]
 
 
 class ProximoPagamentoOut(BaseModel):

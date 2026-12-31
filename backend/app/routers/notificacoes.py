@@ -8,8 +8,16 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..deps import exigir_admin, usuario_atual
 from ..models import ConfigNotificacoes, PerfilUsuario, Usuario
-from ..schemas import ConfigNotificacoesIn, ConfigNotificacoesOut, ProximoPagamentoOut
+from ..schemas import (
+    ConfigNotificacoesIn,
+    ConfigNotificacoesOut,
+    ProximoPagamentoOut,
+    TelegramConversasOut,
+    TelegramIn,
+    TelegramTokenIn,
+)
 from ..services import notificacoes as servico
+from ..services import telegram
 from ..services.pagamentos import pagamentos_entre
 
 router = APIRouter(prefix="/notificacoes", tags=["Avisos de pagamento"])
@@ -21,13 +29,19 @@ somente_admin = [Depends(exigir_admin)]
 
 
 def _saida(config: ConfigNotificacoes) -> ConfigNotificacoesOut:
-    dados = {c: getattr(config, c) for c in ConfigNotificacoesOut.model_fields if c != "smtp_senha_definida"}
-    return ConfigNotificacoesOut(**dados, smtp_senha_definida=bool(config.smtp_senha))
+    calculados = {
+        "smtp_senha_definida": bool(config.smtp_senha),
+        "telegram_token_definido": bool(config.telegram_token),
+        "telegram_conversas": config.telegram_conversas or [],
+    }
+    dados = {c: getattr(config, c) for c in ConfigNotificacoesOut.model_fields if c not in calculados}
+    return ConfigNotificacoesOut(**dados, **calculados)
 
 
-# Só o administrador vê o link secreto do calendário e os dados da conta de e-mail
+# Só o administrador vê o link secreto do calendário e os dados das contas de e-mail e Telegram
 CAMPOS_RESTRITOS = {"token_calendario": None, "smtp_host": None, "smtp_usuario": None, "smtp_remetente": None,
-                    "destinatarios": None, "ultimo_erro": None, "smtp_senha_definida": False}
+                    "destinatarios": None, "ultimo_erro": None, "smtp_senha_definida": False,
+                    "telegram_token_definido": False, "telegram_conversas": [], "telegram_ultimo_erro": None}
 
 
 @router.get("/config", response_model=ConfigNotificacoesOut)
@@ -62,6 +76,57 @@ async def enviar_teste(db: Session = Depends(get_db)):
     except Exception as erro:  # noqa: BLE001 - devolve o motivo (senha, porta, TLS...) para a tela
         raise HTTPException(status_code=400, detail=f"Falha ao enviar: {erro}")
     return {"mensagem": f"E-mail de teste enviado para {config.destinatarios}"}
+
+
+@router.post("/telegram/conversas", response_model=TelegramConversasOut, dependencies=somente_admin)
+def procurar_conversas(dados: TelegramTokenIn, db: Session = Depends(get_db)):
+    """Confere o token e lista quem já mandou mensagem ao bot, para o administrador escolher."""
+    token = dados.token or servico.obter_config(db).telegram_token
+    if not token:
+        raise HTTPException(status_code=400, detail="Informe o token do bot")
+    try:
+        bot, conversas = telegram.listar_conversas(token)
+    except telegram.ErroTelegram as erro:
+        raise HTTPException(status_code=400, detail=f"Telegram: {erro}")
+    return TelegramConversasOut(bot=bot, conversas=conversas)
+
+
+@router.put("/telegram", response_model=ConfigNotificacoesOut, dependencies=somente_admin)
+def salvar_telegram(dados: TelegramIn, db: Session = Depends(get_db)):
+    config = servico.obter_config(db)
+    if dados.token:  # o token nunca volta para a tela; vazio mantém o atual
+        config.telegram_token = dados.token
+    if dados.ativo and not (config.telegram_token and dados.conversas):
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Para ativar o Telegram, conecte o bot e escolha ao menos uma conversa")
+    config.telegram_ativo = dados.ativo
+    config.telegram_valores = dados.valores
+    config.telegram_conversas = [c.model_dump() for c in dados.conversas]
+    config.telegram_ultimo_erro = None
+    db.commit()
+    return _saida(config)
+
+
+@router.delete("/telegram", response_model=ConfigNotificacoesOut, dependencies=somente_admin)
+def desconectar_telegram(db: Session = Depends(get_db)):
+    config = servico.obter_config(db)
+    config.telegram_ativo = False
+    config.telegram_token = config.telegram_conversas = config.telegram_ultimo_erro = None
+    db.commit()
+    return _saida(config)
+
+
+@router.post("/telegram/teste", dependencies=somente_admin)
+def testar_telegram(db: Session = Depends(get_db)):
+    config = servico.obter_config(db)
+    try:
+        falha = telegram.enviar(config.telegram_token, config.telegram_conversas,
+                                "Folha Doméstica: os avisos de pagamento vão chegar por aqui.")
+    except telegram.ErroTelegram as erro:
+        raise HTTPException(status_code=400, detail=f"Telegram: {erro}")
+    if falha:
+        raise HTTPException(status_code=400, detail=f"Telegram: parte dos envios falhou. {falha}")
+    return {"mensagem": "Mensagem de teste enviada. Confira o Telegram."}
 
 
 @router.post("/novo-link", response_model=ConfigNotificacoesOut, dependencies=somente_admin)

@@ -21,7 +21,7 @@ folha-domestica/
 │           ├── tabelas.py        # alíquotas de FGTS/encargos e tabela INSS de reserva
 │           ├── inss.py           # tabela progressiva do INSS por vigência (cadastrada na tela)
 │           ├── pagamentos.py     # datas de pagamento (N-ésimo dia útil / dia do mês)
-│           ├── notificacoes.py   # calendário .ics/.vcs e avisos por e-mail
+│           ├── notificacoes.py   # calendário .ics/.vcs e avisos por e-mail e Telegram
 │           ├── salario.py        # salário de cada competência (histórico de reajustes)
 │           ├── esocial.py        # rubricas do eSocial doméstico
 │           ├── guia_esocial.py   # guia de lançamento da folha no eSocial (PDF/CSV)
@@ -197,6 +197,9 @@ cair em domingo ou feriado é antecipado. A tela **Avisos de pagamento** oferece
 - **Agenda (.ics):** eventos que se repetem todo mês, com alarmes na antecedência escolhida (ex.: 3 e 1 dia
   antes). Há também o **.vcs** para agendas antigas (próximos 12 meses) e um **link de assinatura** que se
   atualiza sozinho (só dentro da rede de casa).
+- **Telegram:** crie um bot no @BotFather, cole o token na tela e marque quem recebe (a pessoa precisa antes abrir
+  o bot e tocar em *Iniciar*). Usa o mesmo horário e antecedência do e-mail, com controle próprio de envio. Por
+  padrão a mensagem não leva valores. O token fica no banco do Pi e nunca é devolvido para a tela.
 - **E-mail:** o Pi verifica a cada 10 minutos e envia um único e-mail com os avisos do dia a partir do horário
   escolhido. Se estiver desligado na hora, envia quando voltar, sem repetir avisos. Gmail/Outlook exigem uma
   *senha de app*. A senha SMTP fica no banco do Pi e nunca é devolvida para a tela.

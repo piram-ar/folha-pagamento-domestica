@@ -1,4 +1,4 @@
-"""Avisos de pagamento: calendário (.ics / .vcs) e e-mail diário."""
+"""Avisos de pagamento: calendário (.ics / .vcs), e-mail e Telegram."""
 import calendar
 import logging
 import smtplib
@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import (
+    CanalAviso,
     ConfigNotificacoes,
     FolhaPagamento,
     NotificacaoEnviada,
@@ -17,6 +18,7 @@ from ..models import (
     TipoPagamento,
     Trabalhador,
 )
+from . import telegram
 from .pagamentos import Pagamento, data_pagamento, meses_a_partir, pagamentos_entre, regras
 
 log = logging.getLogger("folha.notificacoes")
@@ -184,12 +186,15 @@ def enviar_email(config: ConfigNotificacoes, assunto: str, corpo: str) -> None:
         servidor.send_message(msg)
 
 
-def _linha_aviso(db: Session, p: Pagamento, hoje: date) -> str:
+def _linha_aviso(db: Session, p: Pagamento, hoje: date, com_valores: bool = True) -> str:
     texto = f"- {ROTULO[p.tipo]} de {p.trabalhador.nome}: {_data_extenso(p.data)}, {_faltam((p.data - hoje).days)}."
     if p.tipo == TipoPagamento.salario:
         folha = db.scalar(select(FolhaPagamento).where(
             FolhaPagamento.trabalhador_id == p.trabalhador.id, FolhaPagamento.mes_ano == p.competencia))
-        if folha:
+        if folha and not com_valores:
+            situacao = "fechada" if folha.status.value == "fechada" else "em rascunho"
+            texto += f"\n  Folha de {p.competencia[5:]}/{p.competencia[:4]} {situacao}."
+        elif folha:
             valor = f"{folha.salario_liquido:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
             situacao = "fechada" if folha.status.value == "fechada" else "ainda em rascunho"
             texto += f"\n  Líquido da folha de {p.competencia[5:]}/{p.competencia[:4]}: R$ {valor} ({situacao})."
@@ -198,7 +203,8 @@ def _linha_aviso(db: Session, p: Pagamento, hoje: date) -> str:
     return texto
 
 
-def avisos_pendentes(db: Session, config: ConfigNotificacoes, hoje: date) -> list[tuple[Pagamento, list[int]]]:
+def avisos_pendentes(db: Session, config: ConfigNotificacoes, hoje: date,
+                     canal: CanalAviso = CanalAviso.email) -> list[tuple[Pagamento, list[int]]]:
     """Pagamentos com aviso a enviar hoje e as antecedências que o aviso cobre.
 
     Um aviso de N dias vence quando faltam N dias ou menos. Se o Pi ficou desligado no dia certo,
@@ -217,39 +223,63 @@ def avisos_pendentes(db: Session, config: ConfigNotificacoes, hoje: date) -> lis
             NotificacaoEnviada.trabalhador_id == p.trabalhador.id,
             NotificacaoEnviada.tipo == p.tipo,
             NotificacaoEnviada.data_pagamento == p.data,
+            NotificacaoEnviada.canal == canal,
         )))
         if min(vencidas) not in enviadas:
             pendentes.append((p, [a for a in vencidas if a not in enviadas]))
     return pendentes
 
 
-def enviar_avisos_do_dia(db: Session, agora: datetime | None = None, forcar: bool = False) -> int:
-    """Envia, num único e-mail, os avisos pendentes. Retorna quantos pagamentos foram avisados."""
-    agora = agora or datetime.now()
-    config = obter_config(db)
-    if not config.email_ativo or (not forcar and agora.hour < config.hora_envio):
-        return 0
+def _enviar_por(db: Session, config: ConfigNotificacoes, canal: CanalAviso, agora: datetime) -> int:
+    """Envia, numa única mensagem, os avisos pendentes do canal. Retorna quantos pagamentos foram avisados."""
+    prefixo = "telegram_" if canal == CanalAviso.telegram else ""
     hoje = agora.date()
-    pendentes = avisos_pendentes(db, config, hoje)
+    pendentes = avisos_pendentes(db, config, hoje, canal)
     if not pendentes:
         return 0
-    linhas = [_linha_aviso(db, p, hoje) for p, _ in pendentes]
+    com_valores = canal == CanalAviso.email or config.telegram_valores
+    linhas = [_linha_aviso(db, p, hoje, com_valores) for p, _ in pendentes]
     proximo = min(p.data for p, _ in pendentes)
     dias = (proximo - hoje).days
     quando = "hoje" if dias == 0 else "amanhã" if dias == 1 else f"em {dias} dias"
     assunto = f"Folha doméstica: pagamento {quando} ({proximo:%d/%m})"
-    corpo = "Lembretes de pagamento:\n\n" + "\n".join(linhas) + "\n\n-- Folha Doméstica"
+    falha_parcial = None
     try:
-        enviar_email(config, assunto, corpo)
-    except Exception as erro:  # noqa: BLE001 - registra qualquer falha de SMTP/rede para a tela
-        config.ultimo_erro = f"{agora:%d/%m/%Y %H:%M}: {erro}"
+        if canal == CanalAviso.telegram:
+            falha_parcial = telegram.enviar(config.telegram_token, config.telegram_conversas, f"{assunto}\n\n" + "\n".join(linhas))
+        else:
+            enviar_email(config, assunto, "Lembretes de pagamento:\n\n" + "\n".join(linhas) + "\n\n-- Folha Doméstica")
+    except Exception as erro:  # noqa: BLE001 - registra qualquer falha de rede/conta para a tela
+        setattr(config, f"{prefixo}ultimo_erro", f"{agora:%d/%m/%Y %H:%M}: {erro}")
         db.commit()
         raise
     for p, antecedencias in pendentes:
         for a in antecedencias:
-            db.add(NotificacaoEnviada(trabalhador_id=p.trabalhador.id, tipo=p.tipo, data_pagamento=p.data, antecedencia=a))
-    config.ultimo_envio_em = agora
-    config.ultimo_erro = None
+            db.add(NotificacaoEnviada(trabalhador_id=p.trabalhador.id, tipo=p.tipo, data_pagamento=p.data,
+                                      antecedencia=a, canal=canal))
+    setattr(config, f"{prefixo}ultimo_envio_em", agora)
+    setattr(config, f"{prefixo}ultimo_erro", f"{agora:%d/%m/%Y %H:%M}: {falha_parcial}" if falha_parcial else None)
     db.commit()
-    log.info("Aviso de pagamento enviado (%d pagamento(s))", len(pendentes))
+    log.info("Aviso de pagamento enviado por %s (%d pagamento(s))", canal.value, len(pendentes))
     return len(pendentes)
+
+
+def enviar_avisos_do_dia(db: Session, agora: datetime | None = None, forcar: bool = False) -> int:
+    """Envia os avisos pendentes por cada canal ativo. A falha de um canal não impede o outro;
+    ela é relançada no fim, para a tarefa periódica esperar antes de tentar de novo."""
+    agora = agora or datetime.now()
+    config = obter_config(db)
+    if not forcar and agora.hour < config.hora_envio:
+        return 0
+    ativos = [(CanalAviso.telegram, config.telegram_ativo), (CanalAviso.email, config.email_ativo)]
+    enviados, falhas = 0, []
+    for canal, ativo in ativos:
+        if not ativo:
+            continue
+        try:
+            enviados += _enviar_por(db, config, canal, agora)
+        except Exception as erro:  # noqa: BLE001 - segue para o próximo canal
+            falhas.append(f"{canal.value}: {erro}")
+    if falhas:
+        raise RuntimeError("; ".join(falhas))
+    return enviados
