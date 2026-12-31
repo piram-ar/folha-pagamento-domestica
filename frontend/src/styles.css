@@ -420,6 +420,9 @@ tfoot tr.destaque td { background: var(--verde-claro); font-size: 1.08rem; }
   .tabela-pilha tbody td.vazio { display: block; text-align: left; }
   .tabela-pilha tfoot td { display: none; }
   .tabela-pilha tfoot td.total-movel { display: flex; justify-content: space-between; }
+  /* Holerite: só o que tem valor; o líquido fecha o bloco */
+  .holerite tbody td.codigo, .holerite tbody td.sem-valor { display: none; }
+  .holerite tfoot tr { display: block; }
 }
 .total-movel { display: none; }
 
@@ -489,6 +492,7 @@ tfoot tr.destaque td { background: var(--verde-claro); font-size: 1.08rem; }
 .indicadores dt { font-size: .86rem; font-weight: 600; color: var(--suave); }
 .indicadores dd { margin: 2px 0 0; font-size: 1.5rem; font-weight: 800; font-stretch: 75%; line-height: 1.2; }
 .indicadores dd.nota { font-size: .8rem; font-weight: 400; font-stretch: 100%; color: var(--suave); }
+.indicadores dd.nota.atencao { color: var(--ambar); font-weight: 650; }
 .indicadores .traco { display: inline-block; width: 70%; height: 1.1rem; border-radius: 4px; background: var(--neutro-claro); }
 @media (max-width: 900px) { .indicadores { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .passos { margin: 0; padding-left: 22px; }
@@ -497,6 +501,8 @@ tfoot tr.destaque td { background: var(--verde-claro); font-size: 1.08rem; }
 
 .lista-alertas { margin: 0 0 12px; padding: 0; list-style: none; }
 .lista-alertas li { padding: 10px 0 10px 14px; border-left: 3px solid var(--ambar); margin-bottom: 8px; background: var(--ambar-claro); border-radius: 0 var(--raio) var(--raio) 0; padding-right: 12px; }
+
+.lista-alertas li.vencida { border-left-color: var(--carimbo); background: var(--carimbo-claro); }
 
 /* ---------- Férias ---------- */
 .cartoes-ferias { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-bottom: 24px; }

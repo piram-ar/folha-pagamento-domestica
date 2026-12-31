@@ -1,15 +1,35 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { useAvisar, useConfirmar } from '../components/feedback';
-import { Abas, Badge, Campo, Carregando, InputValor, SeletorMes, useTrabalhadores } from '../components/ui';
+import { Campo, Carregando, InputValor, SeletorMes, useTrabalhadores } from '../components/ui';
 import { brl, dataBR, diasDoMes, hoje, mesAtual, mesLongo, numero, ROTULOS } from '../utils';
 
-const ABAS = [
-  { tipo: 'vale_antecipacao', label: 'Vale / adiantamento' },
-  { tipo: 'hora_extra', label: 'Hora extra' },
-  { tipo: 'falta', label: 'Falta' },
-  { tipo: 'bonus', label: 'Bônus' },
+// Cada tipo já diz o que faz com o salário
+const TIPOS = [
+  { tipo: 'vale_antecipacao', label: 'Vale', soma: false },
+  { tipo: 'falta', label: 'Falta', soma: false },
+  { tipo: 'hora_extra', label: 'Hora extra', soma: true },
+  { tipo: 'bonus', label: 'Bônus', soma: true },
 ];
+const SOMA = Object.fromEntries(TIPOS.map((t) => [t.tipo, t.soma]));
+const comSinal = (v) => (v ? `${v < 0 ? '−' : '+'} ${brl(Math.abs(v))}` : brl(0));
+
+/** Opções lado a lado no lugar de uma lista suspensa: tudo à vista, um toque só. */
+function Escolha({ titulo, nome, opcoes, valor, onChange, classe = '' }) {
+  return (
+    <fieldset className={`escolha ${classe}`}>
+      <legend>{titulo}</legend>
+      <div>
+        {opcoes.map((o) => (
+          <label key={o.valor}>
+            <input type="radio" name={nome} value={o.valor} checked={valor === o.valor} onChange={() => onChange(o.valor)} />
+            <span>{o.rotulo}{o.nota && <small>{o.nota}</small>}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
 
 const FORM_VAZIO = { valor: '', horas: '', percentual: '50', faltaPor: 'dias', dias: '1', descricao: '', data: hoje() };
 
@@ -96,127 +116,108 @@ export default function Lancamentos() {
 
   const bloqueado = fechadas.includes(trabalhadorId);
   const nomes = Object.fromEntries(trabalhadores.map((t) => [t.id, t.nome]));
-  const totais = (eventos || []).reduce((acc, ev) => ({ ...acc, [ev.tipo]: (acc[ev.tipo] || 0) + Number(ev.valor) }), {});
+  const valorPrevisto = previa ?? (Number(numero(form.valor)) || 0);
+  const soma = SOMA[tipo];
+  // Quem tem lançamento no mês, inclusive inativos, com o efeito somado no salário
+  const grupos = Object.values((eventos || []).reduce((acc, ev) => {
+    const g = acc[ev.trabalhador_id] ||= { id: ev.trabalhador_id, nome: nomes[ev.trabalhador_id] || `Trabalhador inativo (nº ${ev.trabalhador_id})`, itens: [], efeito: 0 };
+    g.itens.push(ev);
+    g.efeito += (SOMA[ev.tipo] ? 1 : -1) * Number(ev.valor);
+    return acc;
+  }, {})).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
 
   return (
     <>
       <div className="titulo-pagina">
-        <h2>Lançamentos do mês</h2>
+        <h1 className="titulo-tela">Lançamentos</h1>
         <SeletorMes mes={mes} onChange={setMes} />
       </div>
 
-      <section className="painel">
-        <Abas rotulo="Tipo de lançamento" ativa={tipo} onChange={setTipo} abas={ABAS.map((a) => ({ id: a.tipo, label: a.label.split(' /')[0] }))} />
-        {trabalhadores.length === 0 ? <p className="vazio">Cadastre um trabalhador ativo para lançar vales, horas extras e faltas.</p> : (
-          <form onSubmit={enviar}>
-            <div className="grade-form">
-              <Campo label="Trabalhador">
-                <select value={trabalhadorId} onChange={(e) => setTrabalhadorId(e.target.value)}>
-                  {trabalhadores.map((t) => <option key={t.id} value={t.id}>{t.nome}</option>)}
-                </select>
-              </Campo>
-              <Campo label="Data">
-                <input type="date" value={form.data} onChange={set('data')} required />
-              </Campo>
-
-              {(tipo === 'vale_antecipacao' || tipo === 'bonus') && (
-                <Campo label="Valor (R$)">
-                  <InputValor value={form.valor} onChange={set('valor')} required autoFocus />
-                </Campo>
-              )}
-
-              {tipo === 'hora_extra' && (
-                <>
-                  <Campo label="Quantidade de horas">
-                    <InputValor value={form.horas} onChange={set('horas')} required autoFocus />
-                  </Campo>
-                  <Campo label="Adicional" dica="50% em dias normais; 100% em domingos e feriados.">
-                    <select value={form.percentual} onChange={set('percentual')}>
-                      <option value="50">50%</option>
-                      <option value="100">100%</option>
-                    </select>
-                  </Campo>
-                </>
-              )}
+      <div className="lancar-grade">
+        <section className="quadro lancar">
+          <h2 className="titulo-simples">Novo lançamento</h2>
+          {trabalhadores.length === 0 ? <p className="vazio">Cadastre um trabalhador ativo para lançar vales, horas extras e faltas.</p> : (
+            <form onSubmit={enviar}>
+              <Escolha titulo="Para quem?" nome="trabalhador" valor={trabalhadorId} onChange={setTrabalhadorId}
+                opcoes={trabalhadores.map((t) => ({ valor: String(t.id), rotulo: t.nome }))} />
+              <Escolha titulo="O que aconteceu?" nome="tipo" classe="tipos" valor={tipo} onChange={setTipo}
+                opcoes={TIPOS.map((t) => ({ valor: t.tipo, rotulo: t.label, nota: t.soma ? 'soma ao salário' : 'desconta do salário' }))} />
 
               {tipo === 'falta' && (
-                <>
-                  <Campo label="Descontar por">
-                    <select value={form.faltaPor} onChange={set('faltaPor')}>
-                      <option value="dias">Dias</option>
-                      <option value="horas">Horas (atrasos)</option>
-                    </select>
-                  </Campo>
-                  {form.faltaPor === 'dias' ? (
-                    <Campo label="Dias de falta">
-                      <input type="number" min="1" max="30" value={form.dias} onChange={set('dias')} required />
-                    </Campo>
-                  ) : (
-                    <Campo label="Horas">
-                      <InputValor value={form.horas} onChange={set('horas')} required />
-                    </Campo>
-                  )}
-                </>
+                <Escolha titulo="Descontar por" nome="falta-por" valor={form.faltaPor} onChange={(v) => setForm({ ...form, faltaPor: v })}
+                  opcoes={[{ valor: 'dias', rotulo: 'Dias' }, { valor: 'horas', rotulo: 'Horas (atraso)' }]} />
+              )}
+              {tipo === 'hora_extra' && (
+                <Escolha titulo="Quando foi?" nome="adicional" valor={form.percentual} onChange={(v) => setForm({ ...form, percentual: v })}
+                  opcoes={[{ valor: '50', rotulo: 'Dia normal', nota: '50% a mais' }, { valor: '100', rotulo: 'Domingo ou feriado', nota: '100% a mais' }]} />
               )}
 
-              <Campo label="Descrição (opcional)">
-                <input value={form.descricao} onChange={set('descricao')} />
-              </Campo>
-            </div>
-            {previa !== null && (
-              <p className="previa">
-                Valor-hora: {brl(valorHora)} · <strong>Valor do lançamento: {brl(previa)}</strong>
-              </p>
-            )}
-            {tipo === 'falta' && (
-              <p className="dica">Registre faltas aqui e mantenha 30 dias trabalhados na folha, para não descontar em dobro.</p>
-            )}
-            {bloqueado && (
-              <p className="alerta aviso">
-                A folha de {trabalhador?.nome} em {mesLongo(mes).toLowerCase()} está fechada. Reabra-a na tela da folha para lançar.
-              </p>
-            )}
-            <div className="acoes direita">
-              <button className="btn primario" disabled={bloqueado || enviando}>
-                {enviando ? 'Lançando…' : `Lançar ${ABAS.find((a) => a.tipo === tipo).label.toLowerCase()}`}
-              </button>
-            </div>
-          </form>
-        )}
-      </section>
+              <div className="lancar-campos">
+                {(tipo === 'vale_antecipacao' || tipo === 'bonus') && (
+                  <Campo label="Valor (R$)"><InputValor value={form.valor} onChange={set('valor')} placeholder="0,00" required /></Campo>
+                )}
+                {(tipo === 'hora_extra' || (tipo === 'falta' && form.faltaPor === 'horas')) && (
+                  <Campo label="Horas"><InputValor value={form.horas} onChange={set('horas')} placeholder="0" required /></Campo>
+                )}
+                {tipo === 'falta' && form.faltaPor === 'dias' && (
+                  <Campo label="Dias de falta"><input type="number" min="1" max="30" value={form.dias} onChange={set('dias')} required /></Campo>
+                )}
+                <Campo label="Data"><input type="date" value={form.data} onChange={set('data')} required /></Campo>
+                <Campo label="Descrição (opcional)"><input value={form.descricao} onChange={set('descricao')} /></Campo>
+              </div>
+              {tipo === 'falta' && (
+                <p className="dica">Registre faltas aqui e mantenha o mês completo ({diasDoMes(mes)} dias) na folha, para não descontar em dobro.</p>
+              )}
 
-      <section className="painel">
-        <h3>Lançados em {mesLongo(mes).toLowerCase()}</h3>
-        <div className="totais-linha">
-          {ABAS.map((a) => <span key={a.tipo}>{a.label}: <strong>{brl(totais[a.tipo])}</strong></span>)}
-        </div>
-        {!eventos ? <Carregando /> : (
-        <div className="tabela-container">
-          <table className="tabela-pilha">
-            <thead><tr><th>Data</th><th>Trabalhador</th><th>Tipo</th><th>Detalhe</th><th className="num">Valor</th><th><span className="oculto">Ações</span></th></tr></thead>
-            <tbody>
-              {eventos.length === 0 && <tr><td colSpan={6} className="vazio">Nenhum lançamento neste mês.</td></tr>}
-              {eventos.map((ev) => (
-                <tr key={ev.id}>
-                  <td data-label="Data">{dataBR(ev.data_lancamento)}</td>
-                  <td className="principal"><strong>{nomes[ev.trabalhador_id] || `#${ev.trabalhador_id}`}</strong></td>
-                  <td data-label="Tipo"><Badge tipo={ev.tipo === 'hora_extra' || ev.tipo === 'bonus' ? 'verde' : 'vermelho'}>{ROTULOS.evento[ev.tipo]}</Badge></td>
-                  <td data-label="Detalhe">
-                    {ev.quantidade_horas && `${Number(ev.quantidade_horas)}h`}
-                    {ev.percentual_adicional && ` a ${Number(ev.percentual_adicional)}%`}
-                    {ev.descricao && ` ${ev.descricao}`}
-                  </td>
-                  <td className="num" data-label="Valor">{brl(ev.valor)}</td>
-                  <td className="acoes-linha">
-                    {!fechadas.includes(String(ev.trabalhador_id)) && <button className="btn pequeno perigo" onClick={() => excluir(ev)}>Excluir</button>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        )}
-      </section>
+              {bloqueado ? (
+                <p className="alerta aviso">
+                  A folha de {trabalhador?.nome} em {mesLongo(mes).toLowerCase()} está fechada. Reabra-a na tela da folha para lançar.
+                </p>
+              ) : (
+                <div className="lancar-fim">
+                  <p>
+                    <strong className="valor-grande">{comSinal(soma ? valorPrevisto : -valorPrevisto)}</strong>
+                    <span>no salário de {mesLongo(mes).split(' ')[0].toLowerCase()}{previa !== null && ` (hora: ${brl(valorHora)})`}</span>
+                  </p>
+                  <button className="btn primario" disabled={enviando}>
+                    {enviando ? 'Lançando…' : `Lançar ${TIPOS.find((t) => t.tipo === tipo).label.toLowerCase()}`}
+                  </button>
+                </div>
+              )}
+            </form>
+          )}
+        </section>
+
+        <section className="lancados">
+          <h2 className="titulo-simples">Lançados em {mesLongo(mes).toLowerCase()}</h2>
+          {!eventos ? <Carregando /> : grupos.length === 0 ? (
+            <p className="vazio">Nada lançado neste mês. Quem não tem lançamento recebe o salário normal.</p>
+          ) : grupos.map((g) => {
+            const fechada = fechadas.includes(String(g.id));
+            return (
+              <article key={g.id} className="lancado">
+                <header><h3>{g.nome}</h3><strong>{comSinal(g.efeito)}</strong></header>
+                <ul>
+                  {g.itens.map((ev) => {
+                    const detalhe = [ev.quantidade_horas && `${Number(ev.quantidade_horas)}h${ev.percentual_adicional ? ` a ${Number(ev.percentual_adicional)}%` : ''}`, ev.descricao].filter(Boolean).join(', ');
+                    return (
+                      <li key={ev.id}>
+                        <span className={`sinal-valor ${SOMA[ev.tipo] ? 'soma' : ''}`} aria-hidden="true">{SOMA[ev.tipo] ? '+' : '−'}</span>
+                        <span><strong>{ROTULOS.evento[ev.tipo]}</strong><small>{dataBR(ev.data_lancamento).slice(0, 5)}{detalhe && `, ${detalhe}`}</small></span>
+                        <span className="num">{comSinal((SOMA[ev.tipo] ? 1 : -1) * Number(ev.valor))}</span>
+                        {!fechada && (
+                          <button className="btn-link perigo" onClick={() => excluir(ev)} aria-label={`Excluir ${ROTULOS.evento[ev.tipo].toLowerCase()} de ${g.nome}`}>Excluir</button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+                {fechada && <small>Folha fechada: reabra-a para mudar os lançamentos.</small>}
+              </article>
+            );
+          })}
+        </section>
+      </div>
     </>
   );
 }

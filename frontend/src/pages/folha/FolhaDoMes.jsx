@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { abrirPdf, api, baixarArquivo } from '../../api';
 import { useAvisar, useConfirmar } from '../../components/feedback';
-import { Carregando, ErroTela, ModalPagamento, SeletorMes, SituacaoFolha, useTrabalhadores } from '../../components/ui';
+import { Campo, Carregando, ErroTela, ModalPagamento, SeletorMes, SituacaoFolha, useTrabalhadores } from '../../components/ui';
 import { MODO_APP } from '../../plataforma';
 import { brl, diasDoMes, mesLongo, ROTULOS } from '../../utils';
 import DetalheFolha from './DetalheFolha';
+
+/** Calculada, fechada, paga: até onde a folha de cada pessoa já andou. */
+function Trilha({ folha }) {
+  const feito = [Boolean(folha), folha?.status === 'fechada', Boolean(folha?.pago_em)];
+  return <span className="trilha" aria-hidden="true">{feito.map((f, i) => <i key={i} className={f ? 'feito' : ''} />)}</span>;
+}
 
 /** Calcular, conferir, fechar e pagar a folha de uma competência. */
 export default function FolhaDoMes({ mes, onMes }) {
@@ -58,6 +64,8 @@ export default function FolhaDoMes({ mes, onMes }) {
   const diasPadrao = (t) => sugestao[t.id]?.dias_sugeridos ?? diasNoMes;
   const abertas = linhas.filter((t) => porTrabalhador[t.id]?.status !== 'fechada');
 
+  const semFolha = linhas.filter((t) => !porTrabalhador[t.id]).length;
+
   const executar = async (acao, sucesso) => {
     setOcupado(true);
     try {
@@ -108,100 +116,103 @@ export default function FolhaDoMes({ mes, onMes }) {
       <div className="barra-tela">
         <SeletorMes mes={mes} onChange={onMes} />
         {abertas.length > 0 && (
-          <button className="btn primario" onClick={calcularTodas} disabled={ocupado}>
-            {ocupado ? 'Calculando…' : 'Calcular todas'}
+          <button className="btn" onClick={calcularTodas} disabled={ocupado}>
+            {ocupado ? 'Calculando…' : semFolha ? 'Calcular todas' : 'Recalcular todas'}
           </button>
         )}
       </div>
 
-      <div className="tabela-container">
-        <table className="tabela-pilha">
-          <thead>
-            <tr>
-              <th>Trabalhador</th><th>Dias trabalhados</th><th title="Dias úteis do vale-transporte">Dias úteis (VT)</th>
-              <th className="num">Líquido</th><th className="num">Encargos / reserva</th><th>Situação</th><th><span className="oculto">Ações</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            {linhas.length === 0 && <tr><td colSpan={7} className="vazio">Nenhum trabalhador ativo.</td></tr>}
-            {linhas.map((t) => {
-              const f = porTrabalhador[t.id];
-              const fechada = f?.status === 'fechada';
-              return (
-                <tr key={t.id}>
-                  <td className="principal"><span><strong>{t.nome}</strong><br /><small>{ROTULOS.tipo_contrato[t.tipo_contrato]}</small></span></td>
-                  <td data-label="Dias trabalhados">
-                    <span className="dias-folha">
-                      <input className="input-dias" type="number" min="0" max={diasNoMes} disabled={fechada} aria-label={`Dias trabalhados de ${t.nome}`}
-                        value={dias[t.id] ?? diasPadrao(t)} onChange={(e) => setDias({ ...dias, [t.id]: e.target.value })} />
-                      <small>de {diasNoMes}</small>
-                    </span>
-                  </td>
-                  <td data-label="Dias úteis (VT)">
-                    {sugestao[t.id]?.tem_vt_diario ? (
-                      <input className="input-dias" type="number" min="0" max="31" disabled={fechada} aria-label={`Dias úteis do vale-transporte de ${t.nome}`}
-                        title={`Sugerido: ${sugestao[t.id].dias_uteis}`}
-                        value={uteis[t.id] ?? ''} onChange={(e) => setUteis({ ...uteis, [t.id]: e.target.value })} />
-                    ) : '—'}
-                  </td>
-                  <td className="num" data-label="Líquido"><strong>{f ? brl(f.salario_liquido) : '—'}</strong></td>
-                  <td className="num" data-label="Encargos / reserva">{f ? brl(f.encargos_recolher_guardar) : '—'}</td>
-                  <td data-label="Situação"><SituacaoFolha folha={f} recemFechada={f?.id === recemFechada} /></td>
-                  <td className="acoes-linha">
-                    {/* Uma ação principal por etapa: calcular → fechar → imprimir → pagar */}
-                    {!f && <button className="btn pequeno primario" disabled={ocupado} onClick={() => calcular(t)}>Calcular</button>}
-                    {f && !fechada && <button className="btn pequeno" disabled={ocupado} onClick={() => calcular(t)}>Recalcular</button>}
-                    {f && !fechada && <button className="btn pequeno sucesso" disabled={ocupado} onClick={() => fechar(f)}>Fechar</button>}
-                    {fechada && (
-                      <button className="btn pequeno primario" onClick={() => pdf(f)}>
-                        {MODO_APP ? 'Enviar ' : ''}{t.tipo_contrato === 'com_registro' ? (MODO_APP ? 'holerite' : 'Holerite') : (MODO_APP ? 'recibo' : 'Recibo')}
-                      </button>
-                    )}
-                    {fechada && !f.pago_em && <button className="btn pequeno sucesso" disabled={ocupado} onClick={() => setPagando(f)}>Marcar paga</button>}
-                    {f && <button className="btn pequeno" onClick={() => setDetalhe(f.id)}>Detalhes</button>}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-          {folhas.length > 0 && (
-            <tfoot>
-              <tr>
-                <td colSpan={3}>Totais do mês</td>
-                <td className="num">{brl(total('salario_liquido'))}</td>
-                <td className="num">{brl(total('encargos_recolher_guardar'))}</td>
-                <td colSpan={2} />
-                <td className="total-movel">Líquido do mês <span>{brl(total('salario_liquido'))}</span></td>
-              </tr>
-            </tfoot>
-          )}
-        </table>
-      </div>
-
-      <details className="explicacao">
-        <summary>Como os dias entram no cálculo</summary>
-        <p>
-          Mês completo ({diasNoMes} dias) paga o salário cheio, como no mês comercial de 30 dias. Use menos dias só em
-          admissão, desligamento ou afastamento: o salário fica proporcional aos {diasNoMes} dias do mês. Faltas e horas
-          extras vão em Lançamentos. O vale-transporte segue os dias úteis do calendário de cada trabalhador; ajuste se
-          houver feriado local ou folga.
-        </p>
-      </details>
-
-      {comRegistro && (
-        <section className="painel espaco-acima">
-          <h3>Lançar no eSocial</h3>
-          <p className="dica">
-            O eSocial do empregador doméstico não aceita importação de arquivos: a folha é digitada no portal.
-            A guia traz, para cada empregado com registro, as rubricas do eSocial e os valores a informar em
-            Folha/Recolhimento. Salário e INSS o eSocial calcula sozinho; use-os para conferir.
+      <div className="folha-grade">
+        <section className="quadro escuro resumo-folha" aria-label={`Resumo de ${mesLongo(mes).toLowerCase()}`}>
+          <h2 className="titulo-simples">Líquido do mês</h2>
+          <p className="valor-grande">{brl(total('salario_liquido'))}</p>
+          <p className="nota-quadro">
+            {semFolha ? `Parcial: ${semFolha === 1 ? 'falta calcular 1 folha' : `faltam calcular ${semFolha} folhas`}.` : 'Todas as folhas calculadas.'}
           </p>
-          <div className="acoes">
-            <button className="btn" onClick={guiaPdf}>Guia de lançamento (PDF)</button>
-            <button className="btn" onClick={guiaCsv}>Planilha (CSV)</button>
-          </div>
+          <dl>
+            <div><dt>Encargos e reserva</dt><dd>{brl(total('encargos_recolher_guardar'))}</dd></div>
+            <div><dt>Fechadas</dt><dd>{linhas.length - abertas.length} de {linhas.length}</dd></div>
+            <div><dt>Pagas</dt><dd>{folhas.filter((f) => f.pago_em).length} de {linhas.length}</dd></div>
+          </dl>
         </section>
-      )}
+
+        <ul className="folhas">
+          {linhas.length === 0 && <li className="vazio">Nenhum trabalhador ativo.</li>}
+          {linhas.map((t) => {
+            const f = porTrabalhador[t.id];
+            const fechada = f?.status === 'fechada';
+            // Dias alterados depois do cálculo: o valor na tela está velho, então o passo volta a ser calcular
+            const mudou = f && !fechada && (Number(dias[t.id]) !== f.dias_trabalhados
+              || (sugestao[t.id]?.tem_vt_diario && f.dias_uteis != null && Number(uteis[t.id]) !== f.dias_uteis));
+            const recibo = `${MODO_APP ? 'Enviar ' : 'Ver '}${t.tipo_contrato === 'com_registro' ? 'holerite' : 'recibo'}`;
+            return (
+              <li key={t.id} className={`folha-pessoa ${f?.pago_em ? 'encerrada' : ''}`}>
+                <header>
+                  <div><h3>{t.nome}</h3><small>{ROTULOS.tipo_contrato[t.tipo_contrato]}</small></div>
+                  <div className="folha-situacao"><SituacaoFolha folha={f} recemFechada={f?.id === recemFechada} /><Trilha folha={f} /></div>
+                </header>
+                <div className="folha-meio">
+                  <div className="folha-valor">
+                    <strong>{f ? brl(f.salario_liquido) : '—'}</strong>
+                    <small>{!f ? 'líquido a calcular' : mudou ? 'valor antigo: recalcule' : `líquido, mais ${brl(f.encargos_recolher_guardar)} de ${t.tipo_contrato === 'com_registro' ? 'encargos' : 'reserva'}`}</small>
+                  </div>
+                  {fechada ? (
+                    <p className="folha-dias-texto">
+                      {f.dias_trabalhados} de {diasNoMes} dias{f.dias_uteis != null && <><br />{f.dias_uteis} dias de vale-transporte</>}
+                    </p>
+                  ) : (
+                    <div className="folha-dias">
+                      <Campo label={`Dias (de ${diasNoMes})`}>
+                        <input type="number" min="0" max={diasNoMes} aria-label={`Dias trabalhados de ${t.nome}`}
+                          value={dias[t.id] ?? diasPadrao(t)} onChange={(e) => setDias({ ...dias, [t.id]: e.target.value })} />
+                      </Campo>
+                      {sugestao[t.id]?.tem_vt_diario && (
+                        <Campo label="Dias de VT">
+                          <input type="number" min="0" max="31" aria-label={`Dias úteis do vale-transporte de ${t.nome}`}
+                            title={`Sugerido: ${sugestao[t.id].dias_uteis}`}
+                            value={uteis[t.id] ?? ''} onChange={(e) => setUteis({ ...uteis, [t.id]: e.target.value })} />
+                        </Campo>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <footer>
+                  {/* Um só botão cheio por pessoa, o próximo passo: calcular → fechar → pagar */}
+                  {(!f || mudou) && <button className="btn primario" disabled={ocupado} onClick={() => calcular(t)}>{f ? 'Recalcular' : 'Calcular'}</button>}
+                  {f && !fechada && !mudou && <button className="btn primario" disabled={ocupado} onClick={() => fechar(f)}>Fechar folha</button>}
+                  {fechada && !f.pago_em && <button className="btn primario" disabled={ocupado} onClick={() => setPagando(f)}>Marcar como paga</button>}
+                  {fechada && <button className="btn" onClick={() => pdf(f)}>{recibo}</button>}
+                  {f && !fechada && !mudou && <button className="btn-link" disabled={ocupado} onClick={() => calcular(t)}>Recalcular</button>}
+                  {f && <button className="btn-link" onClick={() => setDetalhe(f.id)}>Detalhes</button>}
+                </footer>
+              </li>
+            );
+          })}
+        </ul>
+
+        <div className="folha-ajuda">
+          {comRegistro && (
+            <section className="ajuda-bloco">
+              <h3>Lançar no eSocial</h3>
+              <p>O portal não aceita importar arquivos. A guia mostra o que digitar em Folha/Recolhimento.</p>
+              <div className="acoes">
+                <button className="btn" onClick={guiaPdf}>Guia (PDF)</button>
+                <button className="btn" onClick={guiaCsv}>Planilha (CSV)</button>
+              </div>
+              <p className="dica">Salário e INSS o eSocial calcula sozinho; use-os para conferir.</p>
+            </section>
+          )}
+          <details className="explicacao">
+            <summary>Como os dias entram no cálculo</summary>
+            <p>
+              Mês completo ({diasNoMes} dias) paga o salário cheio, como no mês comercial de 30 dias. Use menos dias só em
+              admissão, desligamento ou afastamento: o salário fica proporcional aos {diasNoMes} dias do mês. Faltas e horas
+              extras vão em Lançamentos. O vale-transporte segue os dias úteis do calendário de cada trabalhador; ajuste se
+              houver feriado local ou folga.
+            </p>
+          </details>
+        </div>
+      </div>
 
       {detalhe && <DetalheFolha folhaId={detalhe} onClose={() => setDetalhe(null)} onAlterado={carregar} />}
       {pagando && (

@@ -9,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    JSON,
     Integer,
     Numeric,
     String,
@@ -357,6 +358,13 @@ class ConfigNotificacoes(Base):
     token_calendario: Mapped[Optional[str]] = mapped_column(String(64))
     ultimo_envio_em: Mapped[Optional[datetime]] = mapped_column(DateTime)
     ultimo_erro: Mapped[Optional[str]] = mapped_column(Text)
+    telegram_ativo: Mapped[bool] = mapped_column(Boolean, default=False)
+    telegram_token: Mapped[Optional[str]] = mapped_column(String(120))
+    # Conversas que recebem os avisos: [{"id": 123, "nome": "Maria"}]
+    telegram_conversas: Mapped[Optional[list]] = mapped_column(JSON)
+    telegram_valores: Mapped[bool] = mapped_column(Boolean, default=False)
+    telegram_ultimo_envio_em: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    telegram_ultimo_erro: Mapped[Optional[str]] = mapped_column(Text)
 
 
 class TipoPagamento(str, enum.Enum):
@@ -364,17 +372,23 @@ class TipoPagamento(str, enum.Enum):
     adiantamento = "adiantamento"
 
 
+class CanalAviso(str, enum.Enum):
+    email = "email"
+    telegram = "telegram"
+
+
 class NotificacaoEnviada(Base):
-    """Evita reenviar o mesmo aviso (inclusive após reiniciar o Pi)."""
+    """Evita reenviar o mesmo aviso pelo mesmo canal (inclusive após reiniciar o Pi)."""
 
     __tablename__ = "notificacoes_enviadas"
-    __table_args__ = (UniqueConstraint("trabalhador_id", "tipo", "data_pagamento", "antecedencia"),)
+    __table_args__ = (UniqueConstraint("trabalhador_id", "tipo", "data_pagamento", "antecedencia", "canal"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     trabalhador_id: Mapped[int] = mapped_column(ForeignKey("trabalhadores.id", ondelete="CASCADE"), index=True)
     tipo: Mapped[TipoPagamento] = mapped_column(_enum(TipoPagamento))
     data_pagamento: Mapped[date] = mapped_column(Date)
     antecedencia: Mapped[int] = mapped_column(Integer)
+    canal: Mapped[CanalAviso] = mapped_column(_enum(CanalAviso), default=CanalAviso.email)
     enviado_em: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
 
 

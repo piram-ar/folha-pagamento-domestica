@@ -6,6 +6,7 @@ import { AuthProvider } from './AuthContext';
 import { FeedbackProvider } from './components/feedback';
 import { migrarParaHttps } from './plataforma';
 import './styles.css';
+import './visual.css';
 
 migrarParaHttps();
 
